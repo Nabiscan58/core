@@ -1,0 +1,261 @@
+--local ShopPeds = {}          -- [shopIndex] = ped handle
+--local InsideZone = {}        -- [shopIndex] = bool
+--local LastQueryTime = {}     -- [shopIndex] = last query time (ms)
+--local QUERY_INTERVAL = 5000
+--local POS_UPDATE_INTERVAL = 10000
+--
+--local ShopMenuOpened = false
+--local CurrentShopIndexForMenu = nil
+--
+---- RageUI setup du menu boutique PNJ
+--Citizen.CreateThread(function()
+--    -- attends RageUI/ESX dispo
+--    while ESX == nil do
+--        TriggerEvent('esx:getSharedObject', function(obj) ESX = obj end)
+--        if ESX == nil then
+--            TriggerEvent('esx:getShtozaredObjtozect', function(obj2) ESX = obj2 end)
+--        end
+--        Citizen.Wait(0)
+--    end
+--
+--    RMenu.Add('shopnpc', 'main', RageUI.CreateMenu("Supérette", "Achat", 1, 100))
+--    RMenu:Get('shopnpc', 'main'):SetRectangleBanner(255, 220, 0, 140)
+--    RMenu:Get('shopnpc', 'main').EnableMouse = false
+--    RMenu:Get('shopnpc', 'main').Closed = function()
+--        ShopMenuOpened = false
+--        CurrentShopIndexForMenu = nil
+--    end
+--end)
+--
+---------------------------------------------------
+---- helpers spawn / despawn du ped
+---------------------------------------------------
+--local function spawnShopPed(shopIndex, info)
+--    if ShopPeds[shopIndex] and DoesEntityExist(ShopPeds[shopIndex]) then
+--        return
+--    end
+--
+--    local modelHash = GetHashKey(info.model or "mp_m_shopkeep_01")
+--    RequestModel(modelHash)
+--    while not HasModelLoaded(modelHash) do
+--        Citizen.Wait(0)
+--    end
+--
+--    local ped = CreatePed(
+--        4,
+--        modelHash,
+--        info.x, info.y, info.z,
+--        info.h or 0.0,
+--        false, false
+--    )
+--
+--    SetBlockingOfNonTemporaryEvents(ped, true)
+--    SetEntityInvincible(ped, true)
+--    FreezeEntityPosition(ped, true)
+--
+--    if info.scenario and info.scenario ~= "" then
+--        TaskStartScenarioInPlace(ped, info.scenario, 0, true)
+--    end
+--
+--    ShopPeds[shopIndex] = ped
+--end
+--
+--local function despawnShopPed(shopIndex)
+--    if ShopPeds[shopIndex] and DoesEntityExist(ShopPeds[shopIndex]) then
+--        DeleteEntity(ShopPeds[shopIndex])
+--    end
+--    ShopPeds[shopIndex] = nil
+--end
+--
+---------------------------------------------------
+---- envoyer notre pos au serveur
+---------------------------------------------------
+--Citizen.CreateThread(function()
+--    while true do
+--        Citizen.Wait(POS_UPDATE_INTERVAL)
+--
+--        local ped = PlayerPedId()
+--        local coords = GetEntityCoords(ped)
+--        TriggerServerEvent("shopnpc:updatePos", coords)
+--    end
+--end)
+--
+---------------------------------------------------
+---- logique zone / présence PNJ
+---------------------------------------------------
+--Citizen.CreateThread(function()
+--    Citizen.Wait(1000)
+--
+--    for i,_ in ipairs(ShopNPCConfig) do
+--        InsideZone[i] = false
+--        LastQueryTime[i] = 0
+--    end
+--
+--    while true do
+--        Citizen.Wait(10000)
+--
+--        local ped = PlayerPedId()
+--        local pCoords = GetEntityCoords(ped)
+--        local now = GetGameTimer()
+--
+--        for i,shop in ipairs(ShopNPCConfig) do
+--            local dist = #(pCoords - shop.checkCenter)
+--            local isInsideNow = (dist <= shop.checkRadius)
+--
+--            -- sortie de zone -> nettoie pnj + reset
+--            if InsideZone[i] and not isInsideNow then
+--                InsideZone[i] = false
+--                despawnShopPed(i)
+--                -- si on avait le menu ouvert sur ce shop, on le force fermé
+--                if CurrentShopIndexForMenu == i and ShopMenuOpened then
+--                    RageUI.CloseAll()
+--                    ShopMenuOpened = false
+--                    CurrentShopIndexForMenu = nil
+--                end
+--            end
+--
+--            -- entrée OU update interval pendant qu'on est dedans
+--            if isInsideNow then
+--                if (not InsideZone[i]) or (now - LastQueryTime[i] >= QUERY_INTERVAL) then
+--                    InsideZone[i] = true
+--                    LastQueryTime[i] = now
+--
+--                    ESX.TriggerServerCallback("shopnpc:getSpawnState", function(shouldSpawn, info)
+--                        if not InsideZone[i] then return end
+--                        if shouldSpawn then
+--                            spawnShopPed(i, info)
+--                        else
+--                            despawnShopPed(i)
+--                        end
+--                    end, i)
+--                end
+--            end
+--        end
+--    end
+--end)
+--
+---------------------------------------------------
+---- Interaction E avec le PNJ
+---- - On récupère le ped du shop le + proche (dans ShopPeds)
+---- - Si distance < 2.0 : on affiche un hint et on écoute la touche [E] (38)
+---------------------------------------------------
+--
+--local function Draw3DText(x, y, z, text)
+--    local px,py,pz = table.unpack(GetGameplayCamCoords())
+--    local dist = #(vector3(px,py,pz) - vector3(x,y,z))
+--
+--    local scale = (1.0 / dist) * 2.0
+--    local fov = (1.0 / GetGameplayCamFov()) * 100.0
+--    scale = scale * fov
+--
+--    SetTextScale(0.0 * scale, 0.55 * scale)
+--    SetTextFont(4)
+--    SetTextProportional(1)
+--    SetTextColour(255,255,255,215)
+--    SetTextCentre(1)
+--
+--    SetTextEntry("STRING")
+--    AddTextComponentString(text)
+--    SetDrawOrigin(x, y, z+0.95, 0)
+--    DrawText(0.0, 0.0)
+--    ClearDrawOrigin()
+--end
+--
+---- open RageUI menu for a given shop index
+--local function OpenShopMenu(shopIndex)
+--    if ShopMenuOpened then return end
+--    local shop = ShopNPCConfig[shopIndex]
+--    if not shop or not shop.shopItems then return end
+--
+--    local coords = GetEntityCoords(PlayerPedId())
+--
+--    ShopMenuOpened = true
+--    CurrentShopIndexForMenu = shopIndex
+--    RageUI.Visible(RMenu:Get('shopnpc', 'main'), true)
+--
+--    CreateThread(function()
+--        while ShopMenuOpened do
+--            if #(GetEntityCoords(PlayerPedId()) - coords) > 3.0 then
+--                RageUI.CloseAll()
+--                ShopMenuOpened = false
+--                CurrentShopIndexForMenu = nil
+--                return
+--            end
+--
+--            RageUI.IsVisible(RMenu:Get('shopnpc', 'main'), true, true, true, function()
+--
+--                for _,v in ipairs(shop.shopItems) do
+--                    RageUI.ButtonWithStyle(
+--                        v.name,
+--                        nil,
+--                        {RightLabel = ("%s$"):format(v.price)},
+--                        true,
+--                        function(Hovered, Active, Selected)
+--                            if Selected then
+--                                -- demander quantité via ox_lib dialog (comme tu fais déjà)
+--                                local input = lib.inputDialog('Quantité à acheter', {
+--                                    { type = 'number', label = 'Quantité', min = 1, default = 1 }
+--                                })
+--                                if input and input[1] then
+--                                    local qty = tonumber(input[1])
+--                                    if qty and qty > 0 then
+--                                        TriggerServerEvent("shopnpc:buyItem", shopIndex, v.item, v.price, qty)
+--                                    else
+--                                        ESX.ShowNotification("~r~Quantité invalide.")
+--                                    end
+--                                else
+--                                    ESX.ShowNotification("~r~Achat annulé.")
+--                                end
+--                            end
+--                        end
+--                    )
+--                end
+--
+--            end, function() end)
+--
+--            Wait(1)
+--        end
+--    end)
+--end
+--
+---- watcher interaction E
+--Citizen.CreateThread(function()
+--    while true do
+--        local wait = 1000
+--        local playerPed = PlayerPedId()
+--        local pCoords = GetEntityCoords(playerPed)
+--
+--        -- on parcourt les shops pour voir s'il y a un ped spawné proche
+--        for i,ped in pairs(ShopPeds) do
+--            if ped and DoesEntityExist(ped) then
+--                local pedPos = GetEntityCoords(ped)
+--                local dist = #(pCoords - pedPos)
+--                if dist < 3.0 then
+--                    wait = 0
+--                    -- hint
+--                    Draw3DText(pedPos.x, pedPos.y, pedPos.z + 0.12, "~y~[E]~s~ Acheter")
+--
+--                    if dist < 2.0 and IsControlJustReleased(1, 38) and not IsPedInAnyVehicle(PlayerPedId(), false) then
+--                        -- open RageUI shop for this ped's shop index
+--                        OpenShopMenu(i)
+--                    end
+--                end
+--            end
+--        end
+--
+--        Citizen.Wait(wait)
+--    end
+--end)
+--
+---------------------------------------------------
+---- cleanup peds si ressource stop
+---------------------------------------------------
+--AddEventHandler("onClientResourceStop", function(resName)
+--    if resName ~= GetCurrentResourceName() then return end
+--    for idx,ped in pairs(ShopPeds) do
+--        if ped and DoesEntityExist(ped) then
+--            DeleteEntity(ped)
+--        end
+--        ShopPeds[idx] = nil
+--    end
+--end)
